@@ -87,7 +87,7 @@ class StringPrimaryKeyTest(TestCase):
             ],
             'with': {
                 'contact_person': [
-                    { 'name': 'Tim', 'nick_name': 'knokko', 'successor': 'Pieter'  },
+                    { 'name': 'Tim', 'nick_name': 'knokko', 'successor': 'Pieter', 'ratings': [] },
                     { 'name': 'Pieter', 'nick_name': 'Pietje', 'first_zoo': other_zoo.id },
                     { 'name': 'Bob', 'nick_name': 'Gigolo Bob' },
                     { 'name': 'Nuria', 'successor': 'Tim' },

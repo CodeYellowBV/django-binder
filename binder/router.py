@@ -127,7 +127,14 @@ class Router(object):
 
 			pk_regex = '[0-9]+'
 			try:
-				pk_regex = view.model.pk_regex
+				model_pk_regex: str | list[str] = view.model.pk_regex
+				if isinstance(model_pk_regex, list):
+					try:
+						pk_regex = view.model.pk_regex_separator.join(model_pk_regex)
+					except AttributeError:
+						raise RuntimeError(f'Model {view.model} must have a pk_regex_separator')
+				else:
+					pk_regex = model_pk_regex
 			except AttributeError:
 				# Some models (e.g. built-in django models) don't inherit from BinderModel, hence don't have a pk_regex.
 				pass
