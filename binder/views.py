@@ -545,6 +545,14 @@ class ModelView(View):
 				if not is_unauthenticated_endpoint and not user_is_authenticated:
 					raise BinderNotAuthenticated()
 
+				if 'pk' in kwargs and isinstance(kwargs['pk'], str):
+					try:
+						pk_regex: str | list[str] = self.model.pk_regex
+						pk_regex_separator: str = self.model.pk_regex_separator
+						if isinstance(pk_regex, list):
+							kwargs['pk'] = kwargs['pk'].split(pk_regex_separator)
+					except AttributeError:
+						pass
 				if 'method' in kwargs:
 					method = kwargs.pop('method')
 					response = getattr(self, method)(request, *args, **kwargs)
@@ -961,7 +969,7 @@ class ModelView(View):
 			view.router = self.router
 			for annotations, with_pks in annotation_ids.items():
 				objs = view._get_objs(
-					view.get_queryset(request).filter(pk__in=with_pks),
+					view.get_queryset(request).filter(pk__in=list(with_pks)),
 					request=request,
 					annotations=annotations,
 					to_annotate={
@@ -1142,7 +1150,6 @@ class ModelView(View):
 						view.model.objects
 						.filter(prefix_q_expression(q, rev_field, field, view.model), **{rev_field + '__in': pks})
 						.values_list(rev_field + '__pk', 'pk')
-						.distinct()
 					)
 				else:
 					# Model default orders (this sometimes matters)
@@ -1565,7 +1572,11 @@ class ModelView(View):
 
 		queryset = queryset.annotate(**{name: annotations[name] for name in required_annotations})
 		try:
-			obj = queryset.get(pk=int(after_id)) # FIXME this may need to be adapted to support non-integer primary keys
+			try:
+				after_id = after_id.split(self.model.pk_regex_separator)
+			except AttributeError:
+				pass
+			obj = queryset.get(pk=after_id)
 		except (ValueError, self.model.DoesNotExist):
 			raise BinderRequestError(f'invalid value for after_id: {after_id!r}')
 
@@ -1621,7 +1632,8 @@ class ModelView(View):
 				whens.append(When(Q(**{field + '__isnull': False}), then=Value(not nulls_last)))
 			else:
 				# If the field is None we give a result based on nulls last
-				whens.append(When(Q(**{field: None}), then=Value(nulls_last)))
+				if field != 'pk':
+					whens.append(When(Q(**{field: None}), then=Value(nulls_last)))
 				# Otherwise we check with comparisons, note that equality is intentionally left open with these two options so in that case we go on to the next field
 				whens.append(When(Q(**{field + '__lt': value}), then=Value(reverse)))
 				whens.append(When(Q(**{field + '__gt': value}), then=Value(not reverse)))
@@ -2381,8 +2393,11 @@ class ModelView(View):
 				else:
 					pk_name = model._meta.pk.name
 					if pk_name not in obj:
-						raise BinderRequestError('missing id in with.{}[{}]'.format(modelname, idx))
-					objects[(model, obj[pk_name])] = obj
+						raise BinderRequestError('missing {} in with.{}[{}]'.format(pk_name, modelname, idx))
+					pk_key = obj[pk_name]
+					if isinstance(pk_key, list):
+						pk_key = tuple(pk_key)
+					objects[(model, pk_key)] = obj
 
 		return objects
 
@@ -2468,6 +2483,8 @@ class ModelView(View):
 							rids = []
 
 					for rid in rids:
+						if isinstance(rid, list):
+							rid = tuple(rid)
 						if (field.related_model, rid) in objects:
 							objects[(field.related_model, rid)][field.remote_field.name] = mid
 						for submodel in getsubclasses(field.related_model):
@@ -3038,7 +3055,11 @@ class ModelView(View):
 		if self._is_classic_id(self.model._meta.pk):
 			query_params['oid'] = pk
 		else:
-			query_params['oid_string'] = pk
+			if isinstance(pk, list):
+				query_params['oid_string'] = self.model.pk_regex_separator.join(pk)
+			else:
+				query_params['oid_string'] = pk
+
 		changesets = history.Changeset.objects.filter(pk__in=set(
 			history.Change.objects.filter(**query_params).values_list('changeset_id', flat=True)
 		))

@@ -7,7 +7,7 @@ from django.contrib.auth.models import User
 from binder import history
 from binder.history import Change, Changeset
 
-from .testapp.models import Animal, Caretaker, ContactPerson, Zoo
+from .testapp.models import Animal, Caretaker, ContactPerson, ContactPersonRating, Zoo
 
 
 class HistoryTest(TestCase):
@@ -420,6 +420,16 @@ class HistoryTest(TestCase):
 			data=json.dumps({ 'name': 'Tim' }),
 			content_type='application/json'
 		).status_code)
+		self.assertEqual(200, self.client.post(
+			'/contact_person_rating/',
+			data=json.dumps({ 'contact_person': 'Tim', 'rating': 9, 'date': '2026-07-09' }),
+			content_type='application/json'
+		).status_code)
+		self.assertEqual(200, self.client.post(
+			'/contact_person_rating/',
+			data=json.dumps({ 'contact_person': 'Tim', 'rating': 10, 'date': '2026-07-10' }),
+			content_type='application/json'
+		).status_code)
 		response = self.client.get('/contact_person/Tim/history/')
 		self.assertEqual(200, response.status_code)
 
@@ -429,3 +439,13 @@ class HistoryTest(TestCase):
 		self.assertEqual(6, len(changes))
 		for change in changes:
 			self.assertEqual('Tim', change['oid'])
+
+		response = self.client.get('/contact_person_rating/Tim:2026-07-09/history/')
+		self.assertEqual(200, response.status_code)
+
+		data = json.loads(response.content)['data']
+		self.assertEqual(1, len(data))
+		changes = data[0]['changes']
+		self.assertEqual(3, len(changes))
+		for change in changes:
+			self.assertEqual('Tim:2026-07-09', change['oid'])

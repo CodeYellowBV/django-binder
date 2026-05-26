@@ -190,10 +190,21 @@ but not `/api/model/abc/`.
 but not `/api/model/abc/detail-route`.
 
 When you use a model with a non-integer primary key, you may need to override this regex.
-If you don't, the model detail endpoint and the detail route endpoints will be inaccessible.
+**If you don't, the model detail endpoint and the detail route endpoints will be inaccessible.**
 
 For instance, if you use a string primary key, you could change this regex to e.g. `[a-zA-Z]+`,
 which would allow users to query their details from `/api/model/abc`.
 If you want to go wild, you could even use `.+`, which matches nearly any string,
 including strings that contain slashes, whitespaces and dots.
 (A few binder unit tests use such cursed primary keys.)
+
+### Composite primary keys
+If you use composite primary keys, the `pk_regex` should be a *list* of strings rather than just a string.
+For instance, if the composite primary key consists of a `string` and a `date`, you could use
+```python
+pk_regex = ['[a-zA-Z]+', r'\b\d{4}-\d{2}-\d{2}\b']
+```
+Furthermore, you need to choose a `pk_regex_separator`, for instance `:`.
+In this example, the router would accept primary keys like "knokko:2026-01-01".
+To avoid ambiguity, the `pk_regex_separator` should be some string or character that
+does *not* appear in any of the elements of the `pk_regex`.

@@ -1,4 +1,5 @@
 import logging
+import json
 import threading
 import warnings
 
@@ -188,11 +189,18 @@ def _commit():
 			old = None
 
 		# Actually record the change
+		oid_string = '-1'
+		if not isinstance(oid, int):
+			if isinstance(oid, tuple):
+				oid_string = model.pk_regex_separator.join(json.loads(jsondumps(oid)))
+			else:
+				oid_string = str(oid)
+
 		change = Change(
 			changeset=changeset,
 			model=model.__name__,
 			oid=oid if isinstance(oid, int) else -1,
-			oid_string=-1 if isinstance(oid, int) else str(oid),
+			oid_string=oid_string,
 			field=field,
 			diff=diff,
 			before=jsondumps(old),
