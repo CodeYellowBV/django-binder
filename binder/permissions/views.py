@@ -186,8 +186,19 @@ class PermissionView(ModelView):
 
 
 
+	@staticmethod
+	def _assert_permission_checked(request, required_scopes, message):
+		permission_checked = getattr(request, '_has_permission_check', True)
+		if not permission_checked:
+			raise PermissionError('No permission check done. Shame on you!')
+
+		scopes = getattr(request, '_scopes', [])
+		if not any(scope in scopes for scope in required_scopes):
+			raise PermissionError(message)
+
+
 	@contextmanager
-	def _isolated_permission_check(self, request):
+	def _isolated_view_permission_check(self, request):
 		sentinel = object()
 		old_has_permission_check = getattr(request, '_has_permission_check', sentinel)
 		old_scopes = getattr(request, '_scopes', sentinel)
@@ -197,27 +208,24 @@ class PermissionView(ModelView):
 
 		try:
 			yield
-
-			permission_checked = getattr(request, '_has_permission_check', True)
-			if not permission_checked:
-				raise PermissionError('No permission check done. Shame on you!')
-
-			if Scope.VIEW not in getattr(request, '_scopes', []):
-				raise PermissionError('No view scoping done!')
+			self._assert_permission_checked(request, [Scope.VIEW], 'No view scoping done!')
 		finally:
-			if old_has_permission_check is sentinel:
-				request.__dict__.pop('_has_permission_check', None)
-			else:
-				request._has_permission_check = old_has_permission_check
-
-			if old_scopes is sentinel:
-				request.__dict__.pop('_scopes', None)
-			else:
-				request._scopes = old_scopes
+			for name, old_value in (
+				('_has_permission_check', old_has_permission_check),
+				('_scopes', old_scopes),
+			):
+				if old_value is sentinel:
+					delattr(request, name)
+				else:
+					setattr(request, name, old_value)
 
 
 	def get_queryset_with_permission_check(self, request):
-		with self._isolated_permission_check(request):
+		"""
+		Get the queryset while enforcing the same view-scope checks as
+		PermissionView.dispatch() does for GET requests.
+		"""
+		with self._isolated_view_permission_check(request):
 			return self.get_queryset(request)
 
 
@@ -311,25 +319,20 @@ class PermissionView(ModelView):
 			if result.status_code >= 300:
 				return result
 
-			permission_checked = getattr(request, '_has_permission_check', True)
-			if not permission_checked:
-				raise PermissionError('No permission check done. Shame on you!')
-
-			scopes = getattr(request, '_scopes', [])
-
 			if request.method.lower() == 'get':
-				if Scope.VIEW not in scopes:
-					raise PermissionError('No view scoping done!')
+				self._assert_permission_checked(request, [Scope.VIEW], 'No view scoping done!')
 			elif request.method.lower() == 'delete':
-				if Scope.DELETE not in scopes:
-					raise PermissionError('No delete scoping done!')
+				self._assert_permission_checked(request, [Scope.DELETE], 'No delete scoping done!')
 			else:
 				# NOTE: The DELETE here is actually for undeletes.  We
 				# could use CHANGE scope in delete() if undelete=True,
 				# but it makes more sense that delete and undelete are
 				# both allowed iff you have "delete" permission.
-				if Scope.ADD not in scopes and Scope.CHANGE not in scopes and Scope.DELETE not in scopes:
-					raise PermissionError('No change or add scoping done!')
+				self._assert_permission_checked(
+					request,
+					[Scope.ADD, Scope.CHANGE, Scope.DELETE],
+					'No change or add scoping done!',
+				)
 		return result
 
 

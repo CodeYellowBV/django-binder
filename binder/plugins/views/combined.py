@@ -2,6 +2,7 @@ from collections import namedtuple, defaultdict
 import logging
 import re
 
+from django.core.exceptions import EmptyResultSet
 from django.db import connection
 from django.db.models import Value, F
 from django.conf import settings
@@ -221,31 +222,37 @@ def combined_view(request, router, names):
 			*suborder_bys,
 		)
 		compiler = queryset.query.get_compiler(using=queryset.db)
-		query, subparams = compiler.as_sql()
+		try:
+			query, subparams = compiler.as_sql()
+		except EmptyResultSet:
+			continue
 		queries.append(query)
 		params.extend(subparams)
 
-	query = (
-		'SELECT combined.id ' +
-		'FROM (' + ' UNION '.join(f"({query})" for query in queries) + ') AS combined (id' + ''.join(f', ordering_{i}' for i in range(len(order_bys))) + ')' +
-		(' ORDER BY ' + ', '.join(
-			f'combined.ordering_{i}' +
-			{True: ' DESC', False: ' ASC'}[order_by.inverted] +
-			{True: ' NULLS LAST', False: ' NULLS FIRST', None: ''}[order_by.nulls_last]
-			for i, order_by in enumerate(order_bys)
-		) if order_bys else '')
-	)
-	if limit is not None:
-		query += ' LIMIT %s'
-		params.append(limit)
-	if offset != 0:
-		query += ' OFFSET %s'
-		params.append(offset)
-	params = tuple(params)
+	if queries:
+		query = (
+			'SELECT combined.id ' +
+			'FROM (' + ' UNION '.join(f"({query})" for query in queries) + ') AS combined (id' + ''.join(f', ordering_{i}' for i in range(len(order_bys))) + ')' +
+			(' ORDER BY ' + ', '.join(
+				f'combined.ordering_{i}' +
+				{True: ' DESC', False: ' ASC'}[order_by.inverted] +
+				{True: ' NULLS LAST', False: ' NULLS FIRST', None: ''}[order_by.nulls_last]
+				for i, order_by in enumerate(order_bys)
+			) if order_bys else '')
+		)
+		if limit is not None:
+			query += ' LIMIT %s'
+			params.append(limit)
+		if offset != 0:
+			query += ' OFFSET %s'
+			params.append(offset)
+		params = tuple(params)
 
-	with connection.cursor() as cursor:
-		cursor.execute(query, params)
-		objs = cursor.fetchall()
+		with connection.cursor() as cursor:
+			cursor.execute(query, params)
+			objs = cursor.fetchall()
+	else:
+		objs = []
 
 	# Get base data
 	data = []

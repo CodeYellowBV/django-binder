@@ -4,7 +4,7 @@ from unittest.mock import patch
 from django.test import TestCase, Client
 from django.contrib.auth import get_user_model
 
-from .testapp.models import Zoo, Animal
+from .testapp.models import Zoo, Animal, ZooEmployee
 from .testapp.views.zoo_employee import ZooEmployeeView
 
 
@@ -55,6 +55,28 @@ class CombinedTest(TestCase):
 			animal.id * 2 + 1,
 		})
 		self.assertEqual(data['meta']['total_records'], 2)
+
+	def test_combined_applies_empty_view_scope(self):
+		zoo = Zoo.objects.create(name='Artis')
+		ZooEmployee.objects.create(zoo=zoo, name='Piet Heyn')
+
+		User = get_user_model()
+		user = User(username='testuser2', is_active=True, is_superuser=False)
+		user.set_password('test')
+		user.save()
+
+		client = Client()
+		self.assertTrue(client.login(username='testuser2', password='test'))
+
+		res = client.get('/combined/zoo/zoo_employee/')
+		self.assertEqual(res.status_code, 200)
+		data = json.loads(res.content)
+		self.assertEqual(data['data'], [{
+			'id': zoo.id * 2,
+			'zoo': zoo.id,
+			'zoo_employee': None,
+		}])
+		self.assertEqual(data['meta']['total_records'], 1)
 
 	def test_combined_permission_view_without_permission_check(self):
 		with patch.object(ZooEmployeeView, 'get_queryset', lambda self, request: self.model.objects.all()):
