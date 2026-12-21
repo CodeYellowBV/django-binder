@@ -1,11 +1,12 @@
 import json
 from unittest.mock import patch
 
-from django.test import TestCase, Client
+from django.test import TestCase, Client, RequestFactory
 from django.contrib.auth import get_user_model
 
 from .testapp.models import Zoo, Animal, ZooEmployee
 from .testapp.views.zoo_employee import ZooEmployeeView
+from .testapp.urls import router
 
 
 class CombinedTest(TestCase):
@@ -81,7 +82,7 @@ class CombinedTest(TestCase):
 	def test_combined_permission_view_without_permission_check(self):
 		with patch.object(ZooEmployeeView, 'get_queryset', lambda self, request: self.model.objects.all()):
 			with self.assertRaisesMessage(PermissionError, 'No permission check done'):
-				self.client.get('/combined/zoo/zoo_employee/')
+				self.client.get('/combined/zoo_employee/')
 
 	def test_combined_permission_view_without_view_scoping(self):
 		def get_queryset_without_scoping(self, request):
@@ -93,9 +94,48 @@ class CombinedTest(TestCase):
 				self.client.get('/combined/zoo/zoo_employee/')
 
 	def test_combined_permission_view_check_is_isolated(self):
+		# zoo is checked first; its permission check must not count for zoo_employee
 		with patch.object(ZooEmployeeView, 'get_queryset', lambda self, request: self.model.objects.all()):
 			with self.assertRaisesMessage(PermissionError, 'No permission check done'):
 				self.client.get('/combined/zoo/zoo_employee/')
+
+	def _permission_check_request(self):
+		request = RequestFactory().get('/')
+		request.user = get_user_model().objects.get(username='testuser')
+		view = ZooEmployeeView()
+		view.router = router
+		return view, request
+
+	def test_permission_check_restores_request_state(self):
+		view, request = self._permission_check_request()
+		outer_scopes = ['outer']
+		request._has_permission_check = 'outer'
+		request._scopes = outer_scopes
+
+		view.get_queryset_with_permission_check(request)
+
+		self.assertEqual(request._has_permission_check, 'outer')
+		self.assertIs(request._scopes, outer_scopes)
+
+	def test_permission_check_removes_request_state_it_added(self):
+		view, request = self._permission_check_request()
+
+		view.get_queryset_with_permission_check(request)
+
+		self.assertFalse(hasattr(request, '_has_permission_check'))
+		self.assertFalse(hasattr(request, '_scopes'))
+
+	def test_permission_check_restores_request_state_on_error(self):
+		view, request = self._permission_check_request()
+		request._has_permission_check = 'outer'
+		request._scopes = ['outer']
+
+		with patch.object(ZooEmployeeView, 'get_queryset', lambda self, request: self.model.objects.all()):
+			with self.assertRaisesMessage(PermissionError, 'No permission check done'):
+				view.get_queryset_with_permission_check(request)
+
+		self.assertEqual(request._has_permission_check, 'outer')
+		self.assertEqual(request._scopes, ['outer'])
 
 	def test_combined_authenticated_without_permission(self):
 		User = get_user_model()

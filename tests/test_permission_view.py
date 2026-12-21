@@ -1,15 +1,16 @@
 import json
 from .compare import assert_json, EXTRA
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from django.test import TestCase, Client,  override_settings
 from django.db.models import Q
 
-from binder.json import jsonloads, jsondumps
+from binder.json import jsonloads, jsondumps, JsonResponse
 from binder.permissions.views import is_q_stricter, smart_q_or, PermissionView
 
 from .testapp.models import Zoo, ZooEmployee, Country, City, PermanentCity, CityState, Animal
 from .testapp.urls import router
+from .testapp.views.zoo_employee import ZooEmployeeView
 
 from django.contrib.auth.models import User, Group
 
@@ -861,3 +862,63 @@ class ForUpdateErrorNotOccurringTest(TestCase):
 		print(res.json())
 
 		self.assertEqual(200, res.status_code)
+
+
+
+def _handler(check_done):
+	def handler(self, request, *args, **kwargs):
+		request._has_permission_check = check_done
+		return JsonResponse({})
+	return handler
+
+
+class TestDispatchPermissionAssertions(TestCase):
+	"""
+	PermissionView.dispatch must refuse responses for which the view did no
+	permission check or no scoping for the request method.
+	"""
+	def setUp(self):
+		super().setUp()
+
+		u = User(username='admin', is_active=True, is_superuser=True)
+		u.set_password('test')
+		u.save()
+		self.assertTrue(self.client.login(username='admin', password='test'))
+
+		self.zoo_employee = ZooEmployee.objects.create(zoo=Zoo.objects.create(name='Artis'), name='Piet Heyn')
+		self.url = '/zoo_employee/{}/'.format(self.zoo_employee.id)
+
+	def test_get_without_permission_check(self):
+		with patch.object(ZooEmployeeView, 'get', _handler(False)):
+			with self.assertRaisesMessage(PermissionError, 'No permission check done'):
+				self.client.get(self.url)
+
+	def test_get_without_view_scoping(self):
+		with patch.object(ZooEmployeeView, 'get', _handler(True)):
+			with self.assertRaisesMessage(PermissionError, 'No view scoping done'):
+				self.client.get(self.url)
+
+	def test_delete_without_permission_check(self):
+		with patch.object(ZooEmployeeView, 'delete', _handler(False)):
+			with self.assertRaisesMessage(PermissionError, 'No permission check done'):
+				self.client.delete(self.url)
+
+	def test_delete_without_delete_scoping(self):
+		with patch.object(ZooEmployeeView, 'delete', _handler(True)):
+			with self.assertRaisesMessage(PermissionError, 'No delete scoping done'):
+				self.client.delete(self.url)
+
+	def test_put_without_permission_check(self):
+		with patch.object(ZooEmployeeView, 'put', _handler(False)):
+			with self.assertRaisesMessage(PermissionError, 'No permission check done'):
+				self.client.put(self.url, data='{}', content_type='application/json')
+
+	def test_put_without_change_scoping(self):
+		with patch.object(ZooEmployeeView, 'put', _handler(True)):
+			with self.assertRaisesMessage(PermissionError, 'No change or add scoping done'):
+				self.client.put(self.url, data='{}', content_type='application/json')
+
+	def test_scoped_requests_pass(self):
+		self.assertEqual(self.client.get(self.url).status_code, 200)
+		self.assertEqual(self.client.put(self.url, data='{"name": "Jan"}', content_type='application/json').status_code, 200)
+		self.assertEqual(self.client.delete(self.url).status_code, 204)
