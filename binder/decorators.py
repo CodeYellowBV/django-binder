@@ -6,7 +6,7 @@ from django.http.request import RawPostDataException
 from django.db import transaction
 
 from .views import ellipsize
-from .exceptions import BinderException, BinderMethodNotAllowed
+from .exceptions import BinderException, BinderMethodNotAllowed, BinderNotAuthenticated
 
 
 def view_logger(logger, log_request_body=True):
@@ -65,6 +65,15 @@ def handle_exceptions(view):
 				return view(request, *args, **kwargs)
 		except BinderException as e:
 			return e.response(request)
+	return decorated
+
+
+def require_authenticated(view):
+	@wraps(view)
+	def decorated(request, *args, **kwargs):
+		if not request.user.is_authenticated:
+			raise BinderNotAuthenticated()
+		return view(request, *args, **kwargs)
 	return decorated
 
 

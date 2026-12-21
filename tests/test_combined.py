@@ -1,9 +1,12 @@
 import json
+from unittest.mock import patch
 
-from django.test import TestCase
+from django.test import TestCase, Client, RequestFactory
 from django.contrib.auth import get_user_model
 
-from .testapp.models import Zoo, Animal
+from .testapp.models import Zoo, Animal, ZooEmployee
+from .testapp.views.zoo_employee import ZooEmployeeView
+from .testapp.urls import router
 
 
 class CombinedTest(TestCase):
@@ -16,6 +19,138 @@ class CombinedTest(TestCase):
 		user.save()
 
 		self.assertTrue(self.client.login(username='testuser', password='test'))
+
+	def test_combined_unauthenticated(self):
+		zoo1 = Zoo.objects.create(name='Apenheul')
+		Animal.objects.create(zoo=zoo1, name='Bokito')
+
+		res = Client().get('/combined/animal/costume/')
+		self.assertEqual(res.status_code, 403)
+		data = json.loads(res.content)
+		self.assertEqual(data['code'], 'NotAuthenticated')
+
+	def test_combined_unauthenticated_permission_view(self):
+		res = Client().get('/combined/zoo/animal/')
+		self.assertEqual(res.status_code, 403)
+		data = json.loads(res.content)
+		self.assertEqual(data['code'], 'NotAuthenticated')
+
+	def test_combined_applies_view_scope(self):
+		zoo1 = Zoo.objects.create(name='Artis')
+		Zoo.objects.create(name='Emmen')
+		animal = Animal.objects.create(zoo=zoo1, name='Bokito')
+
+		User = get_user_model()
+		user = User(username='testuser_for_bad_q_filter', is_active=True, is_superuser=False)
+		user.set_password('test')
+		user.save()
+
+		client = Client()
+		self.assertTrue(client.login(username='testuser_for_bad_q_filter', password='test'))
+
+		res = client.get('/combined/zoo/animal/')
+		self.assertEqual(res.status_code, 200)
+		data = json.loads(res.content)
+		self.assertEqual({obj['id'] for obj in data['data']}, {
+			zoo1.id * 2,
+			animal.id * 2 + 1,
+		})
+		self.assertEqual(data['meta']['total_records'], 2)
+
+	def test_combined_applies_empty_view_scope(self):
+		zoo = Zoo.objects.create(name='Artis')
+		ZooEmployee.objects.create(zoo=zoo, name='Piet Heyn')
+
+		User = get_user_model()
+		user = User(username='testuser2', is_active=True, is_superuser=False)
+		user.set_password('test')
+		user.save()
+
+		client = Client()
+		self.assertTrue(client.login(username='testuser2', password='test'))
+
+		res = client.get('/combined/zoo/zoo_employee/')
+		self.assertEqual(res.status_code, 200)
+		data = json.loads(res.content)
+		self.assertEqual(data['data'], [{
+			'id': zoo.id * 2,
+			'zoo': zoo.id,
+			'zoo_employee': None,
+		}])
+		self.assertEqual(data['meta']['total_records'], 1)
+
+	def test_combined_permission_view_without_permission_check(self):
+		with patch.object(ZooEmployeeView, 'get_queryset', lambda self, request: self.model.objects.all()):
+			with self.assertRaisesMessage(PermissionError, 'No permission check done'):
+				self.client.get('/combined/zoo_employee/')
+
+	def test_combined_permission_view_without_view_scoping(self):
+		def get_queryset_without_scoping(self, request):
+			request._has_permission_check = True
+			return self.model.objects.all()
+
+		with patch.object(ZooEmployeeView, 'get_queryset', get_queryset_without_scoping):
+			with self.assertRaisesMessage(PermissionError, 'No view scoping done'):
+				self.client.get('/combined/zoo/zoo_employee/')
+
+	def test_combined_permission_view_check_is_isolated(self):
+		# zoo is checked first; its permission check must not count for zoo_employee
+		with patch.object(ZooEmployeeView, 'get_queryset', lambda self, request: self.model.objects.all()):
+			with self.assertRaisesMessage(PermissionError, 'No permission check done'):
+				self.client.get('/combined/zoo/zoo_employee/')
+
+	def _permission_check_request(self):
+		request = RequestFactory().get('/')
+		request.user = get_user_model().objects.get(username='testuser')
+		view = ZooEmployeeView()
+		view.router = router
+		return view, request
+
+	def test_permission_check_restores_request_state(self):
+		view, request = self._permission_check_request()
+		outer_scopes = ['outer']
+		request._has_permission_check = 'outer'
+		request._scopes = outer_scopes
+
+		view.get_queryset_with_permission_check(request)
+
+		self.assertEqual(request._has_permission_check, 'outer')
+		self.assertIs(request._scopes, outer_scopes)
+
+	def test_permission_check_removes_request_state_it_added(self):
+		view, request = self._permission_check_request()
+
+		view.get_queryset_with_permission_check(request)
+
+		self.assertFalse(hasattr(request, '_has_permission_check'))
+		self.assertFalse(hasattr(request, '_scopes'))
+
+	def test_permission_check_restores_request_state_on_error(self):
+		view, request = self._permission_check_request()
+		request._has_permission_check = 'outer'
+		request._scopes = ['outer']
+
+		with patch.object(ZooEmployeeView, 'get_queryset', lambda self, request: self.model.objects.all()):
+			with self.assertRaisesMessage(PermissionError, 'No permission check done'):
+				view.get_queryset_with_permission_check(request)
+
+		self.assertEqual(request._has_permission_check, 'outer')
+		self.assertEqual(request._scopes, ['outer'])
+
+	def test_combined_authenticated_without_permission(self):
+		User = get_user_model()
+		user = User(username='noperm', is_active=True, is_superuser=False)
+		user.set_password('test')
+		user.save()
+
+		client = Client()
+		self.assertTrue(client.login(username='noperm', password='test'))
+
+		res = client.get('/combined/zoo/animal/')
+		self.assertEqual(res.status_code, 403)
+		data = json.loads(res.content)
+		self.assertEqual(data['code'], 'Forbidden')
+		self.assertEqual(data['required_permission'], 'testapp.view_zoo')
 
 	def test_combined_non_existing_name(self):
 		res = self.client.get('/combined/doesnotexist/')

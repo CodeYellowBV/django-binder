@@ -2,14 +2,16 @@ from collections import namedtuple, defaultdict
 import logging
 import re
 
+from django.core.exceptions import EmptyResultSet
 from django.db import connection
 from django.db.models import Value, F
 from django.conf import settings
 
-from ...decorators import view_logger, handle_exceptions, allowed_methods
+from ...decorators import view_logger, handle_exceptions, allowed_methods, require_authenticated
 from ...json import JsonResponse
 from ...views import ModelView, annotate, split_par_aware, RelatedModel
 from ...exceptions import BinderRequestError
+from ...permissions.views import PermissionView
 
 
 logger = logging.getLogger()
@@ -25,6 +27,7 @@ CombinedOrderBy = namedtuple('CombinedOrderBy', ['fields', 'inverted', 'nulls_la
 
 @view_logger(logger)
 @handle_exceptions
+@require_authenticated
 @allowed_methods('GET')
 def combined_view(request, router, names):
 	names = names.split('/') if names else []
@@ -78,7 +81,10 @@ def combined_view(request, router, names):
 	for name in names:
 		view = views[name]
 
-		queryset = view.get_queryset(request)
+		if isinstance(view, PermissionView):
+			queryset = view.get_queryset_with_permission_check(request)
+		else:
+			queryset = view.get_queryset(request)
 
 		# soft-deletes
 		queryset = view.filter_deleted(queryset, None, request.GET.get('deleted'), request)
@@ -216,31 +222,37 @@ def combined_view(request, router, names):
 			*suborder_bys,
 		)
 		compiler = queryset.query.get_compiler(using=queryset.db)
-		query, subparams = compiler.as_sql()
+		try:
+			query, subparams = compiler.as_sql()
+		except EmptyResultSet:
+			continue
 		queries.append(query)
 		params.extend(subparams)
 
-	query = (
-		'SELECT combined.id ' +
-		'FROM (' + ' UNION '.join(f"({query})" for query in queries) + ') AS combined (id' + ''.join(f', ordering_{i}' for i in range(len(order_bys))) + ')' +
-		(' ORDER BY ' + ', '.join(
-			f'combined.ordering_{i}' +
-			{True: ' DESC', False: ' ASC'}[order_by.inverted] +
-			{True: ' NULLS LAST', False: ' NULLS FIRST', None: ''}[order_by.nulls_last]
-			for i, order_by in enumerate(order_bys)
-		) if order_bys else '')
-	)
-	if limit is not None:
-		query += ' LIMIT %s'
-		params.append(limit)
-	if offset != 0:
-		query += ' OFFSET %s'
-		params.append(offset)
-	params = tuple(params)
+	if queries:
+		query = (
+			'SELECT combined.id ' +
+			'FROM (' + ' UNION '.join(f"({query})" for query in queries) + ') AS combined (id' + ''.join(f', ordering_{i}' for i in range(len(order_bys))) + ')' +
+			(' ORDER BY ' + ', '.join(
+				f'combined.ordering_{i}' +
+				{True: ' DESC', False: ' ASC'}[order_by.inverted] +
+				{True: ' NULLS LAST', False: ' NULLS FIRST', None: ''}[order_by.nulls_last]
+				for i, order_by in enumerate(order_bys)
+			) if order_bys else '')
+		)
+		if limit is not None:
+			query += ' LIMIT %s'
+			params.append(limit)
+		if offset != 0:
+			query += ' OFFSET %s'
+			params.append(offset)
+		params = tuple(params)
 
-	with connection.cursor() as cursor:
-		cursor.execute(query, params)
-		objs = cursor.fetchall()
+		with connection.cursor() as cursor:
+			cursor.execute(query, params)
+			objs = cursor.fetchall()
+	else:
+		objs = []
 
 	# Get base data
 	data = []
