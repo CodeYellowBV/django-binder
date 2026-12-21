@@ -10,6 +10,7 @@ from ...decorators import view_logger, handle_exceptions, allowed_methods, requi
 from ...json import JsonResponse
 from ...views import ModelView, annotate, split_par_aware, RelatedModel
 from ...exceptions import BinderRequestError
+from ...permissions.views import PermissionView
 
 
 logger = logging.getLogger()
@@ -79,7 +80,10 @@ def combined_view(request, router, names):
 	for name in names:
 		view = views[name]
 
-		queryset = view.get_queryset(request)
+		if isinstance(view, PermissionView):
+			queryset = view.get_queryset_with_permission_check(request)
+		else:
+			queryset = view.get_queryset(request)
 
 		# soft-deletes
 		queryset = view.filter_deleted(queryset, None, request.GET.get('deleted'), request)

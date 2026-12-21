@@ -1,9 +1,11 @@
 import json
+from unittest.mock import patch
 
 from django.test import TestCase, Client
 from django.contrib.auth import get_user_model
 
 from .testapp.models import Zoo, Animal
+from .testapp.views.zoo_employee import ZooEmployeeView
 
 
 class CombinedTest(TestCase):
@@ -31,6 +33,47 @@ class CombinedTest(TestCase):
 		self.assertEqual(res.status_code, 403)
 		data = json.loads(res.content)
 		self.assertEqual(data['code'], 'NotAuthenticated')
+
+	def test_combined_applies_view_scope(self):
+		zoo1 = Zoo.objects.create(name='Artis')
+		Zoo.objects.create(name='Emmen')
+		animal = Animal.objects.create(zoo=zoo1, name='Bokito')
+
+		User = get_user_model()
+		user = User(username='testuser_for_bad_q_filter', is_active=True, is_superuser=False)
+		user.set_password('test')
+		user.save()
+
+		client = Client()
+		self.assertTrue(client.login(username='testuser_for_bad_q_filter', password='test'))
+
+		res = client.get('/combined/zoo/animal/')
+		self.assertEqual(res.status_code, 200)
+		data = json.loads(res.content)
+		self.assertEqual({obj['id'] for obj in data['data']}, {
+			zoo1.id * 2,
+			animal.id * 2 + 1,
+		})
+		self.assertEqual(data['meta']['total_records'], 2)
+
+	def test_combined_permission_view_without_permission_check(self):
+		with patch.object(ZooEmployeeView, 'get_queryset', lambda self, request: self.model.objects.all()):
+			with self.assertRaisesMessage(PermissionError, 'No permission check done'):
+				self.client.get('/combined/zoo/zoo_employee/')
+
+	def test_combined_permission_view_without_view_scoping(self):
+		def get_queryset_without_scoping(self, request):
+			request._has_permission_check = True
+			return self.model.objects.all()
+
+		with patch.object(ZooEmployeeView, 'get_queryset', get_queryset_without_scoping):
+			with self.assertRaisesMessage(PermissionError, 'No view scoping done'):
+				self.client.get('/combined/zoo/zoo_employee/')
+
+	def test_combined_permission_view_check_is_isolated(self):
+		with patch.object(ZooEmployeeView, 'get_queryset', lambda self, request: self.model.objects.all()):
+			with self.assertRaisesMessage(PermissionError, 'No permission check done'):
+				self.client.get('/combined/zoo/zoo_employee/')
 
 	def test_combined_authenticated_without_permission(self):
 		User = get_user_model()

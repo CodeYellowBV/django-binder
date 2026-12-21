@@ -1,4 +1,4 @@
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import logging
 import warnings
 from enum import Enum
@@ -184,6 +184,41 @@ class PermissionView(ModelView):
 	def _permission_definition(self):
 		return settings.BINDER_PERMISSION
 
+
+
+	@contextmanager
+	def _isolated_permission_check(self, request):
+		sentinel = object()
+		old_has_permission_check = getattr(request, '_has_permission_check', sentinel)
+		old_scopes = getattr(request, '_scopes', sentinel)
+
+		request._has_permission_check = False
+		request._scopes = []
+
+		try:
+			yield
+
+			permission_checked = getattr(request, '_has_permission_check', True)
+			if not permission_checked:
+				raise PermissionError('No permission check done. Shame on you!')
+
+			if Scope.VIEW not in getattr(request, '_scopes', []):
+				raise PermissionError('No view scoping done!')
+		finally:
+			if old_has_permission_check is sentinel:
+				request.__dict__.pop('_has_permission_check', None)
+			else:
+				request._has_permission_check = old_has_permission_check
+
+			if old_scopes is sentinel:
+				request.__dict__.pop('_scopes', None)
+			else:
+				request._scopes = old_scopes
+
+
+	def get_queryset_with_permission_check(self, request):
+		with self._isolated_permission_check(request):
+			return self.get_queryset(request)
 
 
 	def get_queryset(self, request):
