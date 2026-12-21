@@ -30,7 +30,7 @@ from django.db.models.fields.reverse_related import ForeignObjectRel
 
 from .exceptions import BinderException, BinderFieldTypeError, BinderFileSizeExceeded, BinderForbidden, BinderImageError, BinderImageSizeExceeded, BinderInvalidField, BinderIsDeleted, BinderIsNotDeleted, BinderMethodNotAllowed, BinderNotAuthenticated, BinderNotFound, BinderReadOnlyFieldError, BinderRequestError, BinderValidationError, BinderFileTypeIncorrect, BinderInvalidURI
 from . import history
-from .orderable_agg import OrderableArrayAgg, GroupConcat, StringAgg
+from .orderable_agg import OrderableArrayAgg
 from .models import FieldFilter, BinderModel, ContextAnnotation, OptionalAnnotation, BinderFileField, BinderImageField
 from .json import JsonResponse, jsonloads, jsondumps
 from .route_decorators import list_route
@@ -471,10 +471,6 @@ class ModelView(View):
 
 	@property
 	def AggStrategy(self):
-		if connections[self.model.objects.db].vendor == 'mysql':
-			return GroupConcat
-		if connections[self.model.objects.db].vendor == 'microsoft':
-			return StringAgg
 		return OrderableArrayAgg
 
 
@@ -1622,11 +1618,8 @@ class ModelView(View):
 			elif field.endswith('__nulls_first'):
 				field = field[:-13]
 				nulls_last = False
-			elif connections[self.model.objects.db].vendor == 'mysql':
-				# In MySQL null is considered to be the lowest possible value for ordering
-				nulls_last = reverse
 			else:
-				# In other databases null is considered to be the highest possible value for ordering
+				# In postgres, null is considered to be the highest possible value for ordering
 				nulls_last = not reverse
 
 			# Then we determine what the value is for the obj we need to be after
@@ -2239,12 +2232,7 @@ class ModelView(View):
 								}
 							}
 						})
-					# Store the parsed value instead of the raw string: non-native
-					# backends (MySQL) call duration_microseconds() which does
-					# not accept strings, unlike PostgreSQL's interval parser.
-					if isinstance(f, models.DurationField):
-						value = converted
-					setattr(obj, f.attname, value)
+					setattr(obj, f.attname, converted)
 				return False
 
 		# m2ms/reverse relations

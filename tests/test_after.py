@@ -68,28 +68,16 @@ class TestAfter(TestCase):
 		self.assertEqual(self.get('zoo.name', after='a'), 'fed')
 
 	def test_ordered_with_null(self):
-		if os.environ.get('BINDER_TEST_MYSQL', '0') != '0':
-			# In MySQL null is considered to be the lowest possible value for ordering
-			self.assertEqual(self.get('birth_date'), 'edbafc')
-			self.assertEqual(self.get('birth_date', after='f'), 'c')
-			self.assertEqual(self.get('birth_date', after='e'), 'dbafc')
-		else:
-			# In other databases null is considered to be the highest possible value for ordering
-			self.assertEqual(self.get('birth_date'), 'fcedba')
-			self.assertEqual(self.get('birth_date', after='f'), 'cedba')
-			self.assertEqual(self.get('birth_date', after='e'), 'dba')
+		# In postgres, null is considered to be the highest possible value for ordering
+		self.assertEqual(self.get('birth_date'), 'fcedba')
+		self.assertEqual(self.get('birth_date', after='f'), 'cedba')
+		self.assertEqual(self.get('birth_date', after='e'), 'dba')
 
 	def test_ordered_with_null_reversed(self):
-		if os.environ.get('BINDER_TEST_MYSQL', '0') != '0':
-			# In MySQL null is considered to be the lowest possible value for ordering
-			self.assertEqual(self.get('-birth_date'), 'cfedba')
-			self.assertEqual(self.get('-birth_date', after='c'), 'fedba')
-			self.assertEqual(self.get('-birth_date', after='b'), 'a')
-		else:
-			# In other databases null is considered to be the highest possible value for ordering
-			self.assertEqual(self.get('-birth_date'), 'edbacf')
-			self.assertEqual(self.get('-birth_date', after='c'), 'f')
-			self.assertEqual(self.get('-birth_date', after='b'), 'acf')
+		# In postgres, null is considered to be the highest possible value for ordering
+		self.assertEqual(self.get('-birth_date'), 'edbacf')
+		self.assertEqual(self.get('-birth_date', after='c'), 'f')
+		self.assertEqual(self.get('-birth_date', after='b'), 'acf')
 
 	def test_after_with_nullable_foreign_key(self):
 		"""

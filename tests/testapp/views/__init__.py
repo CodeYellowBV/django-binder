@@ -10,9 +10,7 @@ from .costume import CostumeView
 from .city import CityView
 from .country import CountryView
 
-# This has a Postgres-specific model
-if os.environ.get('BINDER_TEST_MYSQL', '0') != '1':
-	from .feeding_schedule import FeedingScheduleView
+from .feeding_schedule import FeedingScheduleView
 from .gate import GateView
 from .lion import LionView
 from .nickname import NicknameView

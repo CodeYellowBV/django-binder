@@ -14,15 +14,6 @@ if (
 		'HOST': 'db',
 		'PORT': 5432,
 	}
-elif os.environ.get('BINDER_TEST_MYSQL', '0') == '1':
-	db_settings = {
-		'ENGINE': 'django.db.backends.mysql',
-		'NAME': 'binder-test',
-		'TIME_ZONE': 'UTC',
-		'HOST': '127.0.0.1',
-		'USER': 'root',
-		'PASSWORD': 'rootpassword',
-	}
 else:
 	db_settings = {
 		'ENGINE': 'django.db.backends.postgresql_psycopg2',
