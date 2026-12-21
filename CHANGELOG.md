@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/2.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2026-12-21
+
+### Added
+
+- [T53716] Support `DurationField`: serialize `timedelta` values and support filtering on duration fields.
+- Allow non-atomic list & detail routes for both `ModelView`s and `PermissionView`s.
+
+### Changed
+
+- Run CI on pull requests (including fork PRs) and on tag pushes.
+
+### Fixed
+
+- [CRTX-969] Fix tokens of inactive users still being valid.
+- [T55176] The combined view now requires an authenticated user and applies the same permission and scoping checks as `PermissionView`.
+- [T55176] Fix the combined view crashing when a view scope matches no rows.
+- Fix the GitHub Actions flow picking Python/Django versions that are incompatible with the Ubuntu version.
+- Update the history creation test for the `feeding_period` field added in T50264.
+
 ## [2.0.0] - 2026-07-03
 
 We're bringing back versioning! Starting from this release we maintain a
