@@ -1,6 +1,6 @@
 import json
 
-from django.test import TestCase
+from django.test import TestCase, Client
 from django.contrib.auth import get_user_model
 
 from .testapp.models import Zoo, Animal
@@ -16,6 +16,36 @@ class CombinedTest(TestCase):
 		user.save()
 
 		self.assertTrue(self.client.login(username='testuser', password='test'))
+
+	def test_combined_unauthenticated(self):
+		zoo1 = Zoo.objects.create(name='Apenheul')
+		Animal.objects.create(zoo=zoo1, name='Bokito')
+
+		res = Client().get('/combined/animal/costume/')
+		self.assertEqual(res.status_code, 403)
+		data = json.loads(res.content)
+		self.assertEqual(data['code'], 'NotAuthenticated')
+
+	def test_combined_unauthenticated_permission_view(self):
+		res = Client().get('/combined/zoo/animal/')
+		self.assertEqual(res.status_code, 403)
+		data = json.loads(res.content)
+		self.assertEqual(data['code'], 'NotAuthenticated')
+
+	def test_combined_authenticated_without_permission(self):
+		User = get_user_model()
+		user = User(username='noperm', is_active=True, is_superuser=False)
+		user.set_password('test')
+		user.save()
+
+		client = Client()
+		self.assertTrue(client.login(username='noperm', password='test'))
+
+		res = client.get('/combined/zoo/animal/')
+		self.assertEqual(res.status_code, 403)
+		data = json.loads(res.content)
+		self.assertEqual(data['code'], 'Forbidden')
+		self.assertEqual(data['required_permission'], 'testapp.view_zoo')
 
 	def test_combined_non_existing_name(self):
 		res = self.client.get('/combined/doesnotexist/')

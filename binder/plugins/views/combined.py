@@ -6,7 +6,7 @@ from django.db import connection
 from django.db.models import Value, F
 from django.conf import settings
 
-from ...decorators import view_logger, handle_exceptions, allowed_methods
+from ...decorators import view_logger, handle_exceptions, allowed_methods, require_authenticated
 from ...json import JsonResponse
 from ...views import ModelView, annotate, split_par_aware, RelatedModel
 from ...exceptions import BinderRequestError
@@ -25,6 +25,7 @@ CombinedOrderBy = namedtuple('CombinedOrderBy', ['fields', 'inverted', 'nulls_la
 
 @view_logger(logger)
 @handle_exceptions
+@require_authenticated
 @allowed_methods('GET')
 def combined_view(request, router, names):
 	names = names.split('/') if names else []
