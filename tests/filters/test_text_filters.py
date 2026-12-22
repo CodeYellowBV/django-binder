@@ -8,10 +8,6 @@ from binder.json import jsonloads
 from ..testapp.models import Zoo
 
 
-@unittest.skipIf(
-	os.environ.get('BINDER_TEST_MYSQL', '0') != '0',
-	"Only available with PostgreSQL"
-)
 class TextFiltersTest(TestCase):
 
     def setUp(self):

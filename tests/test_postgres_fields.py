@@ -12,9 +12,8 @@ from django.core.exceptions import ValidationError
 
 from psycopg2.extras import DateTimeTZRange
 
-if os.environ.get('BINDER_TEST_MYSQL', '0') == '0':
-	from .testapp.models import FeedingSchedule, Animal, Zoo
-	from .testapp.models import TimeTable
+from .testapp.models import FeedingSchedule, Animal, Zoo
+from .testapp.models import TimeTable
 
 
 if tuple(map(int, django.__version__.split('.'))) < (3, 0):
@@ -26,10 +25,6 @@ else:
 
 
 # TODO: Currently these only really test filtering.  Move to test/filters?
-@unittest.skipIf(
-	os.environ.get('BINDER_TEST_MYSQL', '0') != '0',
-	"Only available with PostgreSQL"
-)
 class PostgresFieldsTest(TestCase):
 	def setUp(self):
 		super().setUp()
@@ -402,10 +397,6 @@ class PostgresFieldsTest(TestCase):
 		self.assertEqual(0, len(result['data']))
 
 
-@unittest.skipIf(
-	os.environ.get('BINDER_TEST_MYSQL', '0') != '0',
-	"Only available with PostgreSQL"
-)
 class TestDateTimeRangeField(TestCase):
 	def test_value_None(self):
 		# This should be valid (if not set to non-nullable)

@@ -13,34 +13,18 @@ jobs:
         # Testing Python 3.7 (deb 10), Python 3.9 (deb 11), Python 3.11 (deb 12)
         python-version: ["3.11"]
         django-version: ["3.2.25", "4.2.17", "5.2.8"]
-        database-engine: ["postgres", "mysql"]
         os: [ubuntu-latest]
         include:
           # 3.7 and 3.9 cannot run on latest ubuntu
           - python-version: 3.7
             django-version: 3.2.25
-            database-engine: postgres
-            os: ubuntu-22.04
-          - python-version: 3.7
-            django-version: 3.2.25
-            database-engine: mysql
             os: ubuntu-22.04
           - python-version: 3.9
             django-version: 4.2.15
-            database-engine: postgres
-            os: ubuntu-24.04
-          - python-version: 3.9
-            django-version: 4.2.15
-            database-engine: mysql
             os: ubuntu-24.04
           # Django 4 doesn't support Python 3.14
           - python-version: 3.14
             django-version: 5.2.8
-            database-engine: postgres
-            os: ubuntu-latest
-          - python-version: 3.14
-            django-version: 5.2.8
-            database-engine: mysql
             os: ubuntu-latest
 
     runs-on: ${{ matrix.os }}
@@ -57,18 +41,6 @@ jobs:
           --health-retries 5
         ports:
           - 5432:5432
-
-      mysql:
-        image: mysql
-        env:
-          MYSQL_ROOT_PASSWORD: rootpassword
-        options: >-
-          --health-cmd "mysqladmin ping"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-        ports:
-          - 3306:3306
 
     steps:
       - name: Checkout code
@@ -87,22 +59,14 @@ jobs:
       - name: Run linting
         run: .venv/bin/flake8 binder
 
-      - name: Prepare postgres database
+      - name: Prepare database
         run: |
           psql -c 'CREATE DATABASE "binder-test";' -h localhost -U postgres
-        if: matrix.database-engine == 'postgres'
-
-      - name: Prepare mysql database
-        run: |
-          mysql --protocol=TCP -h localhost -u root -prootpassword -e 'CREATE DATABASE `binder-test`;'
-          mysql_tzinfo_to_sql /usr/share/zoneinfo | mysql --protocol=TCP -h localhost -u root -prootpassword mysql
-        if: matrix.database-engine == 'mysql'
 
       - name: Run tests
         run: |
-          .venv/bin/coverage run --include="binder/*" -m unittest discover -vt . -s tests
+          DJANGO_VERSION=${{ matrix.django-version }} .venv/bin/coverage run --include="binder/*" -m unittest discover -vt . -s tests
         env:
-          BINDER_TEST_MYSQL: ${{ matrix.database-engine == 'mysql' && 1 || 0 }}
           CY_RUNNING_INSIDE_CI: 1
 
       - name: Upload coverage report
