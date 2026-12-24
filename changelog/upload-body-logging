@@ -1,1 +1,0 @@
-- Fix file uploads failing with a 500 (`RawPostDataException`) when the CSRF check is active. The body of multipart requests is no longer logged.
