@@ -255,6 +255,15 @@ def ellipsize(msg, length=2048):
 	return msg
 
 
+def format_body_for_log(request):
+	content_type = request.META.get('CONTENT_TYPE', '').lower()
+	# Django's CSRF check reads the stream of a multipart POST without keeping
+	# a copy, after which accessing request.body raises RawPostDataException.
+	if content_type.startswith('multipart/form-data'):
+		return 'not logged'
+	return ellipsize(request.body, length=65536 if content_type == 'application/json' else 64)
+
+
 def sign(num):
 	if num < 0:
 		return -1
@@ -508,16 +517,8 @@ class ModelView(View):
 		logger.info('request parameters: {}'.format(dict(request.GET)))
 		logger.debug('cookies: {}'.format(request.COOKIES))
 
-		if not self.log_request_body:
-			body = ' censored.'
-		else:
-			if request.META.get('CONTENT_TYPE', '').lower() == 'application/json':
-				body = ': ' + ellipsize(request.body, length=65536)
-			else:
-				body = ': ' + ellipsize(request.body, length=64)
-
-
-		logger.debug('body (content-type={}){}'.format(request.META.get('CONTENT_TYPE'), body))
+		body = format_body_for_log(request) if self.log_request_body else 'censored'
+		logger.debug(f"body (content-type={request.META.get('CONTENT_TYPE')}): {body}")
 
 		response = None
 		try:
