@@ -12,34 +12,34 @@ jobs:
       matrix:
         # Testing Python 3.7 (deb 10), Python 3.9 (deb 11), Python 3.11 (deb 12)
         python-version: ["3.11"]
-        django-version: ["3.2.25", "4.2.17", "5.2.8"]
+        django-version: ["3.2.*", "4.2.*", "5.2.*"]
         database-engine: ["postgres", "mysql"]
         os: [ubuntu-latest]
         include:
           # 3.7 and 3.9 cannot run on latest ubuntu
           - python-version: 3.7
-            django-version: 3.2.25
+            django-version: "3.2.*"
             database-engine: postgres
             os: ubuntu-22.04
           - python-version: 3.7
-            django-version: 3.2.25
+            django-version: "3.2.*"
             database-engine: mysql
             os: ubuntu-22.04
           - python-version: 3.9
-            django-version: 4.2.15
+            django-version: "4.2.*"
             database-engine: postgres
             os: ubuntu-24.04
           - python-version: 3.9
-            django-version: 4.2.15
+            django-version: "4.2.*"
             database-engine: mysql
             os: ubuntu-24.04
           # Django 4 doesn't support Python 3.14
           - python-version: 3.14
-            django-version: 5.2.8
+            django-version: "5.2.*"
             database-engine: postgres
             os: ubuntu-latest
           - python-version: 3.14
-            django-version: 5.2.8
+            django-version: "5.2.*"
             database-engine: mysql
             os: ubuntu-latest
 
@@ -82,7 +82,8 @@ jobs:
       - name: Install requirements
         run: |
           python -m venv .venv
-          .venv/bin/pip install django==${{ matrix.django-version }} -r ci-requirements.txt
+          .venv/bin/pip install "django==${{ matrix.django-version }}" -r ci-requirements.txt
+          .venv/bin/python -m django --version
 
       - name: Run linting
         run: .venv/bin/flake8 binder
