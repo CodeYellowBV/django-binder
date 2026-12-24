@@ -2,10 +2,9 @@ import time
 from functools import wraps
 
 import django
-from django.http.request import RawPostDataException
 from django.db import transaction
 
-from .views import ellipsize
+from .views import format_body_for_log
 from .exceptions import BinderException, BinderMethodNotAllowed, BinderNotAuthenticated
 
 
@@ -28,20 +27,8 @@ def view_logger(logger, log_request_body=True):
 			logger.info('request parameters: {}'.format(dict(request.GET)))
 			logger.debug('cookies: {}'.format(request.COOKIES))
 
-			if not log_request_body:
-				body = ' censored.'
-			else:
-				# FIXME: ugly workaround, remove when Django bug fixed
-				# Try/except because https://code.djangoproject.com/ticket/27005
-				try:
-					if request.META.get('CONTENT_TYPE', '').lower() == 'application/json':
-						body = ': ' + ellipsize(request.body, length=65536)
-					else:
-						body = ': ' + ellipsize(request.body, length=64)
-				except RawPostDataException:
-					body = ' unavailable.'
-
-			logger.debug('body (content-type={}){}'.format(request.META.get('CONTENT_TYPE'), body))
+			body = format_body_for_log(request) if log_request_body else 'censored'
+			logger.debug(f"body (content-type={request.META.get('CONTENT_TYPE')}): {body}")
 
 			response = view(request, *args, **kwargs)
 

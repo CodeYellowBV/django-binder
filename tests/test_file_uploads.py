@@ -137,6 +137,35 @@ class FileUploadTest(TestCase):
 				self.assertEqual(replacement_file.read(), current_file.read())
 
 
+	# The CSRF check reads the stream of a multipart POST, after which
+	# request.body can't be used anymore. The test client normally skips
+	# that check, so it has to be turned on explicitly.
+	def test_upload_with_csrf_check(self):
+		emmen = Zoo(name='Wildlands Adventure Zoo Emmen')
+		emmen.save()
+
+		client = Client(enforce_csrf_checks=True)
+		self.assertTrue(client.login(username='testuser', password='test'))
+		token = 'a' * 32
+		client.cookies['csrftoken'] = token
+
+		with temp_imagefile(100, 200, 'jpeg') as uploaded_file:
+			with self.assertLogs('binder.views', level='DEBUG') as logs:
+				response = client.post(
+					'/zoo/%s/floor_plan/' % emmen.id,
+					data={'file': uploaded_file},
+					HTTP_X_CSRFTOKEN=token,
+				)
+			self.assertEqual(response.status_code, 200)
+
+			emmen.refresh_from_db()
+			uploaded_file.seek(0)
+			with emmen.floor_plan.file as current_file:
+				self.assertEqual(uploaded_file.read(), current_file.read())
+
+		self.assertTrue(any('body (content-type=multipart/form-data' in line and line.endswith(': not logged') for line in logs.output))
+
+
 	def test_upload_triggers_file_field_validation_errors(self):
 		emmen = Zoo(name='Nowhere')
 		emmen.save()
