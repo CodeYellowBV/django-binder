@@ -1,0 +1,1 @@
+- `serve_directly` file fields work with storages without local files (e.g. S3): the client is redirected to a (presigned) URL from the storage, or with `INTERNAL_MEDIA_PROXY_LOCATION` the web server proxies it. Replaces the `redirect_url` header that was set next to `X-Accel-Redirect` for such storages.
