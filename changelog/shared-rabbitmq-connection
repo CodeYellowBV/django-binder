@@ -1,0 +1,1 @@
+- Add `binder.websocket.shared_connection()`, to send many websocket triggers over one RabbitMQ connection instead of opening one for each.
