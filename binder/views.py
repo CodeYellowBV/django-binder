@@ -17,7 +17,7 @@ from django.views.generic import View
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist, FieldError, ValidationError, FieldDoesNotExist
 from django.core.files.base import File, ContentFile
-from django.http import HttpResponse,  HttpResponseForbidden, FileResponse
+from django.http import HttpResponse,  HttpResponseForbidden, HttpResponseRedirect, FileResponse
 from django.http.multipartparser import MultiPartParser
 from django.db import models, connections
 from django.db.models import Q, F, Count, Case, When
@@ -298,6 +298,16 @@ def image_transpose_exif(im):
 			return im
 	except KeyError:
 		return im
+
+
+def has_local_path(field_file):
+	try:
+		field_file.path
+	except NotImplementedError:
+		# E.g. S3, the storage has no local files
+		return False
+	return True
+
 
 
 def getsubclasses(cls):
@@ -2918,14 +2928,18 @@ class ModelView(View):
 
 			is_video = content_type and content_type.startswith('video/')
 
+			download_filename = None
+			if 'download' in request.GET:
+				download_filename = self.filefield_get_name(instance=obj, request=request, file_field=file_field)
+				if 'prefix' in request.GET:
+					download_filename = request.GET['prefix'] + ' - ' + download_filename
+
 			try:
-				if serve_directly:
+				if serve_directly and not has_local_path(file_field):
+					resp = self.filefield_serve_remote(file_field, content_type, download_filename)
+				elif serve_directly:
 					resp = HttpResponse(content_type=content_type)
 					resp[settings.INTERNAL_MEDIA_HEADER] = os.path.join(settings.INTERNAL_MEDIA_LOCATION, file_field.name)
-					# if the filefield does not start with '/' it is likely a http address (S3) instead of path
-					# and because of that we set the redirect url
-					if not file_field.url.startswith('/'):
-						resp['redirect_url'] = file_field.url
 				else:
 					file_handle = file_field.open('rb')
 					resp = FileResponse(file_handle, content_type=content_type)
@@ -2935,11 +2949,8 @@ class ModelView(View):
 				logger.error('Expected file {} not found'.format(file_field.name))
 				raise BinderNotFound(file_field_name)
 
-			if 'download' in request.GET:
-				filename = self.filefield_get_name(instance=obj, request=request, file_field=file_field)
-				if 'prefix' in request.GET:
-					filename = request.GET['prefix'] + ' - ' + filename
-				resp['Content-Disposition'] = 'attachment; filename="{}"'.format(filename)
+			if download_filename is not None:
+				resp['Content-Disposition'] = 'attachment; filename="{}"'.format(download_filename)
 			return resp
 
 		if request.method == 'POST':
@@ -2977,6 +2988,38 @@ class ModelView(View):
 			self._store(obj, {file_field_name: None}, request, pk=pk)
 
 			return JsonResponse({'data': {file_field_name: None}})
+
+
+
+	def filefield_serve_remote(self, file_field, content_type, download_filename):
+		"""
+		Serve a serve_directly file from a storage without local files (e.g.
+		S3) through a URL from the storage, which should be short lived and
+		signed. By default the client is redirected to it. With
+		INTERNAL_MEDIA_PROXY_LOCATION set, the web server fetches it instead,
+		so clients never need to reach the storage.
+		"""
+		proxy_location = getattr(settings, 'INTERNAL_MEDIA_PROXY_LOCATION', None)
+
+		# S3 names for overriding the response headers, so they are right
+		# even though the storage serves the file
+		parameters = {'ResponseContentType': content_type}
+		# A proxying web server also sends our own Content-Disposition, and
+		# browsers refuse a response with two different ones
+		if download_filename is not None and proxy_location is None:
+			parameters['ResponseContentDisposition'] = 'attachment; filename="{}"'.format(download_filename)
+		if 'parameters' in inspect.signature(file_field.storage.url).parameters:
+			url = file_field.storage.url(file_field.name, parameters=parameters)
+		else:
+			url = file_field.url
+
+		if proxy_location is None:
+			return HttpResponseRedirect(url)
+
+		resp = HttpResponse(content_type=content_type)
+		resp[settings.INTERNAL_MEDIA_HEADER] = proxy_location
+		resp['Cy-Redirect-Uri'] = url
+		return resp
 
 
 

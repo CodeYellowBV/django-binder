@@ -67,6 +67,24 @@ When manually changed, Django will then correctly make new migration files.
 * `allowed_extensions` (default: `None`): limits the file extensions that can be uploaded
 * `serve_directly` (default: `False`): delegates file serving to the web server (e.g. nginx)
   * Requires configuration of `INTERNAL_MEDIA_HEADER` and `INTERNAL_MEDIA_LOCATION` in `settings.py`
+  * With a storage that has no local files (e.g. S3 via django-storages), Binder
+    checks permissions and then hands out a URL from the storage (a presigned
+    URL on S3), with the content type passed along as `ResponseContentType`:
+    * By default the client gets a 302 redirect to that URL, so the storage must
+      be reachable by clients. For `?download`, the `Content-Disposition` is
+      passed along as `ResponseContentDisposition`.
+    * With `INTERNAL_MEDIA_PROXY_LOCATION` set, the response has
+      `INTERNAL_MEDIA_HEADER: <INTERNAL_MEDIA_PROXY_LOCATION>` and the URL in the
+      `Cy-Redirect-Uri` header, so the web server fetches the file and the
+      storage can stay private. For nginx:
+      ```
+      location /redirect/ {
+          internal;
+          set $proxy_url $upstream_http_cy_redirect_uri;
+          proxy_pass $proxy_url;
+      }
+      ```
+      (`proxy_pass` with a variable needs a `resolver`.)
 
 ## Enums
 

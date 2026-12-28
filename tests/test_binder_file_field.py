@@ -3,7 +3,11 @@ from io import BytesIO
 from PIL import Image
 from tempfile import NamedTemporaryFile
 
-from django.test import TestCase, Client
+from unittest.mock import patch
+from urllib.parse import urlencode
+
+from django.test import TestCase, Client, override_settings
+from django.core.files.storage import Storage
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.contrib.auth.models import User
@@ -370,3 +374,108 @@ class BinderFileFieldAllowedExtensionTest(TestCase):
 					data['data']['binder_picture_custom_extensions'],
 					'/zoo/{}/binder_picture_custom_extensions/?h={}&content_type=image/png&filename={}'.format(zoo.pk, PNG_HASH, filename),
 				)
+
+
+
+class RemoteStorage(Storage):
+	"""
+	Keeps files in memory and has no local paths, like S3.
+	"""
+
+	def __init__(self):
+		self.files = {}
+
+	def _save(self, name, content):
+		self.files[name] = b''.join(content.chunks())
+		return name
+
+	def _open(self, name, mode='rb'):
+		if name not in self.files:
+			raise FileNotFoundError(name)
+		return ContentFile(self.files[name], name=name)
+
+	def exists(self, name):
+		return name in self.files
+
+	def delete(self, name):
+		self.files.pop(name, None)
+
+	def size(self, name):
+		return len(self.files[name])
+
+	def url(self, name, parameters=None):
+		return 'https://storage.example.com/{}?{}'.format(name, urlencode({**(parameters or {}), 'signature': 'abc'}))
+
+
+class BinderFileFieldRemoteStorageTest(TestCase):
+	def setUp(self):
+		super().setUp()
+		u = User(username='testuser', is_active=True, is_superuser=True)
+		u.set_password('test')
+		u.save()
+		self.client = Client()
+		self.assertTrue(self.client.login(username='testuser', password='test'))
+
+		storage = RemoteStorage()
+		for field_name in ['binder_picture', 'binder_picture_direct']:
+			patcher = patch.object(Zoo._meta.get_field(field_name), 'storage', storage)
+			patcher.start()
+			self.addCleanup(patcher.stop)
+
+		self.zoo = Zoo(name='Apenheul')
+		self.zoo.binder_picture = ContentFile(JPG_CONTENT, name='pic.jpg')
+		self.zoo.binder_picture_direct = ContentFile(JPG_CONTENT, name='pic.jpg')
+		self.zoo.save()
+		self.zoo.refresh_from_db()
+
+	def test_get_streams_file(self):
+		response = self.client.get('/zoo/{}/binder_picture/'.format(self.zoo.pk))
+		self.assertEqual(response.status_code, 200)
+		self.assertEqual(JPG_CONTENT, b''.join(response.streaming_content))
+
+	def test_get_direct_redirects_to_storage(self):
+		response = self.client.get('/zoo/{}/binder_picture_direct/'.format(self.zoo.pk))
+		self.assertEqual(response.status_code, 302)
+		self.assertEqual(
+			response['Location'],
+			'https://storage.example.com/{}?{}'.format(
+				self.zoo.binder_picture_direct.name,
+				urlencode({'ResponseContentType': 'image/jpeg', 'signature': 'abc'}),
+			),
+		)
+		self.assertNotIn('X-Accel-Redirect', response.headers)
+
+	def test_get_direct_download_sets_content_disposition(self):
+		response = self.client.get('/zoo/{}/binder_picture_direct/?download&prefix=Apenheul'.format(self.zoo.pk))
+		self.assertEqual(response.status_code, 302)
+		disposition = 'attachment; filename="Apenheul - {}"'.format(basename(self.zoo.binder_picture_direct.name))
+		self.assertIn(urlencode({'ResponseContentDisposition': disposition}), response['Location'])
+		self.assertEqual(disposition, response['Content-Disposition'])
+
+	@override_settings(INTERNAL_MEDIA_PROXY_LOCATION='/redirect/')
+	def test_get_direct_with_proxy_location_lets_web_server_fetch(self):
+		response = self.client.get('/zoo/{}/binder_picture_direct/'.format(self.zoo.pk))
+		self.assertEqual(response.status_code, 200)
+		self.assertEqual(response['X-Accel-Redirect'], '/redirect/')
+		self.assertEqual(
+			response['Cy-Redirect-Uri'],
+			'https://storage.example.com/{}?{}'.format(
+				self.zoo.binder_picture_direct.name,
+				urlencode({'ResponseContentType': 'image/jpeg', 'signature': 'abc'}),
+			),
+		)
+
+	@override_settings(INTERNAL_MEDIA_PROXY_LOCATION='/redirect/')
+	def test_get_direct_download_with_proxy_location_sets_content_disposition_once(self):
+		response = self.client.get('/zoo/{}/binder_picture_direct/?download'.format(self.zoo.pk))
+		self.assertEqual(
+			response['Content-Disposition'],
+			'attachment; filename="{}"'.format(basename(self.zoo.binder_picture_direct.name)),
+		)
+		self.assertNotIn('ResponseContentDisposition', response['Cy-Redirect-Uri'])
+
+	def test_storage_without_url_parameters(self):
+		with patch.object(RemoteStorage, 'url', lambda self, name: 'https://storage.example.com/' + name):
+			response = self.client.get('/zoo/{}/binder_picture_direct/'.format(self.zoo.pk))
+		self.assertEqual(response.status_code, 302)
+		self.assertEqual(response['Location'], 'https://storage.example.com/' + self.zoo.binder_picture_direct.name)
