@@ -1,3 +1,6 @@
+import threading
+from contextlib import contextmanager
+
 from django.conf import settings
 
 from .json import jsondumps
@@ -30,26 +33,47 @@ class RoomController(object):
         return rooms
 
 
+_shared = threading.local()
+
+
+@contextmanager
+def shared_connection():
+    """
+    Let every trigger() inside this block use the same RabbitMQ connection, instead of opening one each.
+
+    Only shared within the current thread (or greenlet, when gevent has patched threading), because
+    pika connections are not thread-safe.
+    """
+    if 'rabbitmq' not in getattr(settings, 'HIGH_TEMPLAR', {}):
+        yield None
+        return
+
+    if getattr(_shared, 'channel', None) is not None:
+        yield _shared.channel
+        return
+
+    import pika
+    config = settings.HIGH_TEMPLAR['rabbitmq']
+    connection = pika.BlockingConnection(parameters=pika.ConnectionParameters(
+        config['host'],
+        credentials=pika.PlainCredentials(config['username'], config['password']),
+    ))
+    try:
+        _shared.channel = connection.channel()
+        yield _shared.channel
+    finally:
+        _shared.channel = None
+        if not connection.is_closed:
+            connection.close()
+
+
 def trigger(data, rooms):
     if 'rabbitmq' in getattr(settings, 'HIGH_TEMPLAR', {}):
-        connection = None
-        try:
-            import pika
-            from pika import BlockingConnection
-            connection_credentials = pika.PlainCredentials(settings.HIGH_TEMPLAR['rabbitmq']['username'],
-                                                           settings.HIGH_TEMPLAR['rabbitmq']['password'])
-            connection_parameters = pika.ConnectionParameters(settings.HIGH_TEMPLAR['rabbitmq']['host'],
-                                                              credentials=connection_credentials)
-            connection = BlockingConnection(parameters=connection_parameters)
-            channel = connection.channel()
-
+        with shared_connection() as channel:
             channel.basic_publish('hightemplar', routing_key='*', body=jsondumps({
                 'data': data,
                 'rooms': rooms,
             }))
-        finally:
-            if connection and not connection.is_closed:
-                connection.close()
     if getattr(settings, 'HIGH_TEMPLAR_URL', None):
         url = getattr(settings, 'HIGH_TEMPLAR_URL')
         try:

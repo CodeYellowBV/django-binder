@@ -75,3 +75,12 @@ The RoomController checks every descendant of the ModelView and looks for a  `@c
 
 `binder.websocket` provides a `trigger` to the high_templar instance using a POST request. The url for this request is `getattr(settings, 'HIGH_TEMPLAR_URL', 'http://localhost:8002')`. It needs `data, rooms` as args, the data which will be sent in the publish and the rooms it will be publishes to.
 
+When `HIGH_TEMPLAR['rabbitmq']` is set, every `trigger` opens its own RabbitMQ connection. Wrap loops in `shared_connection` to send all of them over one connection:
+
+```
+from binder.websocket import shared_connection, trigger
+
+with shared_connection():
+	for animal in animals:
+		trigger({'id': animal.id}, [{'animal': animal.id}])
+```
